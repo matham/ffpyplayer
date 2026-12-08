@@ -242,7 +242,6 @@ cdef:
             int64_t end
             AVDictionary *metadata
         struct AVInputFormat:
-            int (*read_seek)(AVFormatContext *, int, int64_t, int)
             int (*get_device_list)(AVFormatContext *, AVDeviceInfoList *)
             int (*create_device_capabilities)(AVFormatContext *, AVDeviceCapabilitiesQuery *)
             int flags
@@ -424,8 +423,6 @@ cdef:
         struct AVCodecContext:
             int width
             int height
-            int64_t pts_correction_num_faulty_pts  # Number of incorrect PTS values so far
-            int64_t pts_correction_num_faulty_dts  # Number of incorrect DTS values so far
             AVRational sample_aspect_ratio
             AVRational time_base
             const AVCodec *codec

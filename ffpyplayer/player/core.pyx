@@ -270,7 +270,7 @@ cdef double get_rotation(int32_t *displaymatrix) nogil:
 
     return theta
 
-cdef bytes py_pat = bytes(b"%7.2f %s:%7.3f fd=%4d aq=%5dKB vq=%5dKB sq=%5dB f=%" + PRId64 + b"/%" + PRId64 + b"   \r")
+cdef bytes py_pat = bytes(b"%7.2f %s:%7.3f fd=%4d aq=%5dKB vq=%5dKB sq=%5dB \r")
 cdef char *py_pat_str = py_pat
 cdef bytes av_str = b"A-V", mv_str = b"M-V", ma_str = b"M-A", empty_str = b"   "
 cdef char *str_av = av_str
@@ -582,7 +582,6 @@ cdef class VideoState(object):
         cdef double av_diff
         cdef const char *pat
         cdef char *m
-        cdef int64_t m2, m3
         cdef int result = 3
         remaining_time[0] = 0.
 
@@ -701,8 +700,6 @@ cdef class VideoState(object):
 
                 m = (str_av if self.audio_st != NULL and self.video_st != NULL else\
                 (str_mv if self.video_st != NULL else (str_ma if self.audio_st != NULL else str_empty)))
-                m2 = self.viddec.avctx.pts_correction_num_faulty_dts if self.video_st != NULL else 0
-                m3 = self.viddec.avctx.pts_correction_num_faulty_pts if self.video_st != NULL else 0
 
                 if self.player.loglevel >= AV_LOG_INFO:
                     av_log(NULL, AV_LOG_INFO,
@@ -713,9 +710,7 @@ cdef class VideoState(object):
                        self.frame_drops_early + self.frame_drops_late,
                        aqsize / 1024,
                        vqsize / 1024,
-                       sqsize,
-                       m2,
-                       m3)
+                       sqsize)
                 self.last_time = cur_time
         return result
 
@@ -1823,8 +1818,7 @@ cdef class VideoState(object):
             self.audio_st = ic.streams[stream_index]
 
             self.auddec.decoder_init(self.mt_gen, avctx, self.audioq, self.continue_read_thread)
-            if ((self.ic.iformat.flags & (AVFMT_NOBINSEARCH | AVFMT_NOGENSEARCH | AVFMT_NO_BYTE_SEEK)) and
-                not self.ic.iformat.read_seek):
+            if self.ic.iformat.flags & AVFMT_NOTIMESTAMPS:
                 self.auddec.start_pts = self.audio_st.start_time
                 self.auddec.start_pts_tb = self.audio_st.time_base
             self.auddec.decoder_start(audio_thread_enter, "audio_decoder", self.self_id)
