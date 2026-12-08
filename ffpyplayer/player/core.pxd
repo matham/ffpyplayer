@@ -12,8 +12,7 @@ from cpython.ref cimport PyObject
 
 cdef struct AudioParams:
     int freq
-    int channels
-    int64_t channel_layout
+    AVChannelLayout ch_layout
     AVSampleFormat fmt
     int frame_size
     int bytes_per_sec
@@ -162,7 +161,7 @@ cdef class VideoState(object):
     cdef int audio_decode_frame(VideoState self) except? 1 nogil
     cdef int sdl_audio_callback(VideoState self, uint8_t *stream, int len) except 1 nogil
     cdef inline int open_audio_device(VideoState self, SDL_AudioSpec *wanted_spec, SDL_AudioSpec *spec) except 1 nogil
-    cdef int audio_open(VideoState self, int64_t wanted_channel_layout, int wanted_nb_channels,
+    cdef int audio_open(VideoState self, AVChannelLayout *wanted_channel_layout,
                         int wanted_sample_rate, AudioParams *audio_hw_params) except? 1 nogil
     cdef int stream_component_open(VideoState self, int stream_index) except 1 nogil
     cdef int stream_component_close(VideoState self, int stream_index) except 1 nogil

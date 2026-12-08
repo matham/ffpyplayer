@@ -65,12 +65,6 @@ cdef inline int cmp_audio_fmts(AVSampleFormat fmt1, int64_t channel_count1,
     else:
         return channel_count1 != channel_count2 or fmt1 != fmt2
 
-cdef inline int64_t get_valid_channel_layout(int64_t channel_layout, int channels) nogil:
-    if channel_layout and av_get_channel_layout_nb_channels(channel_layout) == channels:
-        return channel_layout
-    else:
-        return 0
-
 cdef inline char * emsg(int code, char *msg, int buff_size) except NULL:
     if av_strerror(code, msg, buff_size) < 0:
         if EDOM > 0:

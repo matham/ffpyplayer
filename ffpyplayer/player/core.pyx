@@ -911,19 +911,14 @@ cdef class VideoState(object):
 
         cdef int configure_audio_filters(VideoState self, const char *afilters, int force_output_format) except? 1 nogil:
             cdef int *sample_rates = [0, -1]
-            cdef int64_t *channel_layouts = [0, -1]
-            cdef int *channels = [0, -1]
             cdef AVFilterContext *filt_asrc = NULL
             cdef AVFilterContext *filt_asink = NULL
             cdef char aresample_swr_opts[512]
             cdef const AVDictionaryEntry *e = NULL
-            cdef char asrc_args[256]
-            cdef char str_flags[64]
+            cdef char asrc_args[1024]
+            cdef char layout[512]
             cdef int ret
 
-            memset(str_flags, 0, sizeof(str_flags))
-            strcpy(str_flags, b":channel_layout=0x%")
-            strcat(str_flags, PRIx64)
             aresample_swr_opts[0] = 0
             avfilter_graph_free(&self.agraph)
             self.agraph = avfilter_graph_alloc()
@@ -938,13 +933,11 @@ cdef class VideoState(object):
                 aresample_swr_opts[strlen(aresample_swr_opts)-1] = b'\0'
             av_opt_set(self.agraph, b"aresample_swr_opts", aresample_swr_opts, 0)
 
-            ret = snprintf(asrc_args, sizeof(asrc_args),
-                           b"sample_rate=%d:sample_fmt=%s:channels=%d:time_base=%d/%d",
-                           self.audio_filter_src.freq, av_get_sample_fmt_name(self.audio_filter_src.fmt),
-                           self.audio_filter_src.channels, 1, self.audio_filter_src.freq)
-            if self.audio_filter_src.channel_layout:
-                snprintf(asrc_args + ret, sizeof(asrc_args) - ret, str_flags,
-                         self.audio_filter_src.channel_layout)
+            av_channel_layout_describe(&self.audio_filter_src.ch_layout, layout, sizeof(layout))
+            snprintf(asrc_args, sizeof(asrc_args),
+                     b"sample_rate=%d:sample_fmt=%s:time_base=%d/%d:channel_layout=%s",
+                     self.audio_filter_src.freq, av_get_sample_fmt_name(self.audio_filter_src.fmt),
+                     1, self.audio_filter_src.freq, layout)
 
             ret = avfilter_graph_create_filter(&filt_asrc, avfilter_get_by_name(b"abuffer"),
                                                b"ffpyplayer_abuffer", asrc_args, NULL, self.agraph)
@@ -957,16 +950,11 @@ cdef class VideoState(object):
             if ret >= 0:
                 ret = av_opt_set_int(filt_asink, b"all_channel_counts", 1, AV_OPT_SEARCH_CHILDREN)
             if ret >= 0 and force_output_format:
-                channel_layouts[0] = self.audio_tgt.channel_layout
-                channels       [0] = -1 if self.audio_tgt.channel_layout else self.audio_tgt.channels
+                av_channel_layout_describe(&self.audio_tgt.ch_layout, layout, sizeof(layout))
                 sample_rates   [0] = self.audio_tgt.freq
                 ret = av_opt_set_int(filt_asink, b"all_channel_counts", 0, AV_OPT_SEARCH_CHILDREN)
                 if ret >= 0:
-                    ret = av_opt_set_int_list(filt_asink, b"channel_layouts", channel_layouts, sizeof(channel_layouts[0]),
-                                              -1, AV_OPT_SEARCH_CHILDREN)
-                if ret >= 0:
-                    ret = av_opt_set_int_list(filt_asink, b"channel_counts", channels, sizeof(channels[0]),
-                                              -1, AV_OPT_SEARCH_CHILDREN)
+                    ret = av_opt_set(filt_asink, b"ch_layouts", layout, AV_OPT_SEARCH_CHILDREN)
                 if ret >= 0:
                     ret = av_opt_set_int_list(filt_asink, b"sample_rates", sample_rates, sizeof(sample_rates[0]),
                                               -1, AV_OPT_SEARCH_CHILDREN)
@@ -989,7 +977,6 @@ cdef class VideoState(object):
 
         IF CONFIG_AVFILTER:
             cdef int last_serial = -1
-            cdef int64_t dec_channel_layout
             cdef int reconfigure
             cdef char buf1[1024]
             cdef char buf2[1024]
@@ -1012,28 +999,28 @@ cdef class VideoState(object):
                 tb.den = frame.sample_rate
 
                 IF CONFIG_AVFILTER:
-                    dec_channel_layout = get_valid_channel_layout(frame.channel_layout, frame.channels)
                     reconfigure = (
-                        cmp_audio_fmts(self.audio_filter_src.fmt, self.audio_filter_src.channels,
-                                       <AVSampleFormat>frame.format, frame.channels) or
-                        self.audio_filter_src.channel_layout != dec_channel_layout or
+                        cmp_audio_fmts(self.audio_filter_src.fmt, self.audio_filter_src.ch_layout.nb_channels,
+                                       <AVSampleFormat>frame.format, frame.ch_layout.nb_channels) or
+                        av_channel_layout_compare(&self.audio_filter_src.ch_layout, &frame.ch_layout) or
                         self.audio_filter_src.freq != frame.sample_rate or
                         self.auddec.pkt_serial != last_serial)
 
                     if reconfigure:
-                        av_get_channel_layout_string(buf1, sizeof(buf1), -1, self.audio_filter_src.channel_layout)
-                        av_get_channel_layout_string(buf2, sizeof(buf2), -1, dec_channel_layout)
+                        av_channel_layout_describe(&self.audio_filter_src.ch_layout, buf1, sizeof(buf1))
+                        av_channel_layout_describe(&frame.ch_layout, buf2, sizeof(buf2))
                         if self.player.loglevel >= AV_LOG_DEBUG:
                             av_log(NULL, AV_LOG_DEBUG,
                                b"Audio frame changed from rate:%d ch:%d fmt:%s layout:%s serial:%d to rate:%d ch:%d fmt:%s layout:%s serial:%d\n",
-                               self.audio_filter_src.freq, self.audio_filter_src.channels,
+                               self.audio_filter_src.freq, self.audio_filter_src.ch_layout.nb_channels,
                                av_get_sample_fmt_name(self.audio_filter_src.fmt), buf1, last_serial,
-                               frame.sample_rate, frame.channels,
+                               frame.sample_rate, frame.ch_layout.nb_channels,
                                av_get_sample_fmt_name(<AVSampleFormat>frame.format), buf2, self.auddec.pkt_serial)
 
                         self.audio_filter_src.fmt = <AVSampleFormat>frame.format
-                        self.audio_filter_src.channels = frame.channels
-                        self.audio_filter_src.channel_layout = dec_channel_layout
+                        ret = av_channel_layout_copy(&self.audio_filter_src.ch_layout, &frame.ch_layout)
+                        if ret < 0:
+                            break
                         self.audio_filter_src.freq = frame.sample_rate
                         last_serial = self.auddec.pkt_serial
 
@@ -1403,7 +1390,6 @@ cdef class VideoState(object):
     '''
     cdef int audio_decode_frame(VideoState self) except? 1 nogil:
         cdef int data_size, resampled_data_size
-        cdef int64_t dec_channel_layout
         cdef double audio_clock0
         cdef int wanted_nb_samples
 
@@ -1433,35 +1419,31 @@ cdef class VideoState(object):
             if af.serial == self.audioq.serial:
                 break
 
-        data_size = av_samples_get_buffer_size(NULL, af.frame.channels,
+        data_size = av_samples_get_buffer_size(NULL, af.frame.ch_layout.nb_channels,
                                                af.frame.nb_samples, <AVSampleFormat>af.frame.format, 1)
 
-        if af.frame.channel_layout and af.frame.channels ==\
-        av_get_channel_layout_nb_channels(af.frame.channel_layout):
-            dec_channel_layout = af.frame.channel_layout
-        else:
-            dec_channel_layout = av_get_default_channel_layout(af.frame.channels)
         wanted_nb_samples = self.synchronize_audio(af.frame.nb_samples)
 
         if (af.frame.format != self.audio_src.fmt or
-            dec_channel_layout != self.audio_src.channel_layout or
+            av_channel_layout_compare(&af.frame.ch_layout, &self.audio_src.ch_layout) or
             af.frame.sample_rate != self.audio_src.freq or
             (wanted_nb_samples != af.frame.nb_samples and self.swr_ctx == NULL)):
             swr_free(&self.swr_ctx)
-            self.swr_ctx = swr_alloc_set_opts(NULL, self.audio_tgt.channel_layout,
-                                              self.audio_tgt.fmt, self.audio_tgt.freq,
-                                              dec_channel_layout, <AVSampleFormat>af.frame.format,
-                                              af.frame.sample_rate, 0, NULL)
-            if self.swr_ctx == NULL or swr_init(self.swr_ctx) < 0:
+            if (swr_alloc_set_opts2(&self.swr_ctx, &self.audio_tgt.ch_layout,
+                                    self.audio_tgt.fmt, self.audio_tgt.freq,
+                                    &af.frame.ch_layout, <AVSampleFormat>af.frame.format,
+                                    af.frame.sample_rate, 0, NULL) < 0 or
+                swr_init(self.swr_ctx) < 0):
                 if self.player.loglevel >= AV_LOG_ERROR:
                     av_log(NULL, AV_LOG_ERROR, b"Cannot create sample rate converter for \
                 conversion of %d Hz %s %d channels to %d Hz %s %d channels!\n",\
                 af.frame.sample_rate, av_get_sample_fmt_name(<AVSampleFormat>af.frame.format),\
-                af.frame.channels, self.audio_tgt.freq,\
-                av_get_sample_fmt_name(self.audio_tgt.fmt), self.audio_tgt.channels)
+                af.frame.ch_layout.nb_channels, self.audio_tgt.freq,\
+                av_get_sample_fmt_name(self.audio_tgt.fmt), self.audio_tgt.ch_layout.nb_channels)
+                swr_free(&self.swr_ctx)
                 return -1
-            self.audio_src.channel_layout = dec_channel_layout
-            self.audio_src.channels = af.frame.channels
+            if av_channel_layout_copy(&self.audio_src.ch_layout, &af.frame.ch_layout) < 0:
+                return -1
             self.audio_src.freq = af.frame.sample_rate
             self.audio_src.fmt = <AVSampleFormat>af.frame.format
 
@@ -1469,7 +1451,7 @@ cdef class VideoState(object):
             input = <const uint8_t **>af.frame.extended_data
             out = &self.audio_buf1
             out_count = <int64_t>wanted_nb_samples * self.audio_tgt.freq // af.frame.sample_rate + 256
-            out_size  = av_samples_get_buffer_size(NULL, self.audio_tgt.channels, out_count, self.audio_tgt.fmt, 0)
+            out_size  = av_samples_get_buffer_size(NULL, self.audio_tgt.ch_layout.nb_channels, out_count, self.audio_tgt.fmt, 0)
             if out_size < 0:
                 if self.player.loglevel >= AV_LOG_ERROR:
                     av_log(NULL, AV_LOG_ERROR, b"av_samples_get_buffer_size() failed\n")
@@ -1498,7 +1480,7 @@ cdef class VideoState(object):
                 if swr_init(self.swr_ctx) < 0:
                     swr_free(&self.swr_ctx)
             self.audio_buf = self.audio_buf1
-            resampled_data_size = len2 * self.audio_tgt.channels * av_get_bytes_per_sample(self.audio_tgt.fmt)
+            resampled_data_size = len2 * self.audio_tgt.ch_layout.nb_channels * av_get_bytes_per_sample(self.audio_tgt.fmt)
         else:
             self.audio_buf = af.frame.data[0]
             resampled_data_size = data_size
@@ -1624,23 +1606,25 @@ cdef class VideoState(object):
             error = 0 if self.audio_dev else -1
         return error
 
-    cdef int audio_open(VideoState self, int64_t wanted_channel_layout, int wanted_nb_channels,
+    cdef int audio_open(VideoState self, AVChannelLayout *wanted_channel_layout,
                         int wanted_sample_rate, AudioParams *audio_hw_params) except? 1 nogil:
         cdef SDL_AudioSpec wanted_spec, spec
         cdef const char *env
         cdef int error
         cdef int next_sample_rate_idx = next_sample_rates_len - 1
+        cdef int wanted_nb_channels = wanted_channel_layout.nb_channels
+        cdef char layout[512]
 
         env = SDL_getenv(b"SDL_AUDIO_CHANNELS")
         if env != NULL:
             wanted_nb_channels = atoi(env)
-            wanted_channel_layout = av_get_default_channel_layout(wanted_nb_channels)
-        if ((not wanted_channel_layout) or wanted_nb_channels !=
-            av_get_channel_layout_nb_channels(wanted_channel_layout)):
-            wanted_channel_layout = av_get_default_channel_layout(wanted_nb_channels)
-            wanted_channel_layout &= ~AV_CH_LAYOUT_STEREO_DOWNMIX
+            av_channel_layout_uninit(wanted_channel_layout)
+            av_channel_layout_default(wanted_channel_layout, wanted_nb_channels)
+        if wanted_channel_layout.order != AV_CHANNEL_ORDER_NATIVE:
+            av_channel_layout_uninit(wanted_channel_layout)
+            av_channel_layout_default(wanted_channel_layout, wanted_nb_channels)
 
-        wanted_nb_channels = av_get_channel_layout_nb_channels(wanted_channel_layout)
+        wanted_nb_channels = wanted_channel_layout.nb_channels
         wanted_spec.channels = wanted_nb_channels
         wanted_spec.freq = wanted_sample_rate
         if wanted_spec.freq <= 0 or wanted_spec.channels <= 0:
@@ -1673,7 +1657,7 @@ cdef class VideoState(object):
                         av_log(NULL, AV_LOG_ERROR,
                            b"No more channel combinations to try, audio open failed\n")
                     return -1
-            wanted_channel_layout = av_get_default_channel_layout(wanted_spec.channels)
+            av_channel_layout_default(wanted_channel_layout, wanted_spec.channels)
 
             error = self.open_audio_device(&wanted_spec, &spec)
 
@@ -1684,8 +1668,9 @@ cdef class VideoState(object):
             return -1
 
         if spec.channels != wanted_spec.channels:
-            wanted_channel_layout = av_get_default_channel_layout(spec.channels)
-            if not wanted_channel_layout:
+            av_channel_layout_uninit(wanted_channel_layout)
+            av_channel_layout_default(wanted_channel_layout, spec.channels)
+            if wanted_channel_layout.order != AV_CHANNEL_ORDER_NATIVE:
                 if self.player.loglevel >= AV_LOG_ERROR:
                     av_log(NULL, AV_LOG_ERROR,
                        b"SDL advised channel count %d is not supported!\n", spec.channels)
@@ -1693,22 +1678,23 @@ cdef class VideoState(object):
 
         audio_hw_params.fmt = AV_SAMPLE_FMT_S16
         audio_hw_params.freq = spec.freq
-        audio_hw_params.channel_layout = wanted_channel_layout
-        audio_hw_params.channels =  spec.channels
+        if av_channel_layout_copy(&audio_hw_params.ch_layout, wanted_channel_layout) < 0:
+            return -1
         audio_hw_params.frame_size = av_samples_get_buffer_size(
-            NULL, audio_hw_params.channels, 1, audio_hw_params.fmt, 1)
+            NULL, audio_hw_params.ch_layout.nb_channels, 1, audio_hw_params.fmt, 1)
         audio_hw_params.bytes_per_sec = av_samples_get_buffer_size(
-            NULL, audio_hw_params.channels, audio_hw_params.freq, audio_hw_params.fmt, 1)
+            NULL, audio_hw_params.ch_layout.nb_channels, audio_hw_params.freq, audio_hw_params.fmt, 1)
 
         if audio_hw_params.bytes_per_sec <= 0 or audio_hw_params.frame_size <= 0:
             if self.player.loglevel >= AV_LOG_ERROR:
                 av_log(NULL, AV_LOG_ERROR, b"av_samples_get_buffer_size failed\n")
             return -1
         if self.player.loglevel >= AV_LOG_DEBUG:
+            av_channel_layout_describe(&audio_hw_params.ch_layout, layout, sizeof(layout))
             av_log(NULL, AV_LOG_DEBUG,
-               b"openaudio with fmt=%u freq=%u channel_layout=%u channels=%hhu\n",
+               b"openaudio with fmt=%u freq=%u channel_layout=%s channels=%d\n",
                audio_hw_params.fmt, audio_hw_params.freq,
-               audio_hw_params.channel_layout, audio_hw_params.channels)
+               layout, audio_hw_params.ch_layout.nb_channels)
 
         return spec.size
 
@@ -1720,11 +1706,12 @@ cdef class VideoState(object):
         cdef const char *forced_codec_name = NULL
         cdef AVDictionary *opts = NULL
         cdef const AVDictionaryEntry *t = NULL
-        cdef int sample_rate, nb_channels
-        cdef int64_t channel_layout
+        cdef int sample_rate
+        cdef AVChannelLayout ch_layout
         cdef int ret = 0
         cdef int stream_lowres = self.player.lowres
         cdef AVFilterContext *sink
+        memset(&ch_layout, 0, sizeof(ch_layout))
         if stream_index < 0 or stream_index >= ic.nb_streams:
             return -1
 
@@ -1793,25 +1780,29 @@ cdef class VideoState(object):
         if avctx.codec_type == AVMEDIA_TYPE_AUDIO:
             IF CONFIG_AVFILTER:
                 self.audio_filter_src.freq           = avctx.sample_rate
-                self.audio_filter_src.channels       = avctx.channels
-                self.audio_filter_src.channel_layout = get_valid_channel_layout(avctx.channel_layout, avctx.channels)
-                self.audio_filter_src.fmt            = avctx.sample_fmt
-                ret = self.configure_audio_filters(self.player.afilters, 0)
+                ret = av_channel_layout_copy(&self.audio_filter_src.ch_layout, &avctx.ch_layout)
+                if ret >= 0:
+                    self.audio_filter_src.fmt            = avctx.sample_fmt
+                    ret = self.configure_audio_filters(self.player.afilters, 0)
+                if ret >= 0:
+                    sink = self.out_audio_filter
+                    sample_rate    = av_buffersink_get_sample_rate(sink)
+                    ret = av_buffersink_get_ch_layout(sink, &ch_layout)
                 if ret < 0:
                     avcodec_free_context(&avctx)
                     av_dict_free(&opts)
                     return ret
-                sink = self.out_audio_filter
-                sample_rate    = av_buffersink_get_sample_rate(sink)
-                nb_channels    = av_buffersink_get_channels(sink)
-                channel_layout = av_buffersink_get_channel_layout(sink)
             ELSE:
                 sample_rate    = avctx.sample_rate
-                nb_channels    = avctx.channels
-                channel_layout = avctx.channel_layout
+                ret = av_channel_layout_copy(&ch_layout, &avctx.ch_layout)
+                if ret < 0:
+                    avcodec_free_context(&avctx)
+                    av_dict_free(&opts)
+                    return ret
 
             # prepare audio output
-            ret = self.audio_open(channel_layout, nb_channels, sample_rate, &self.audio_tgt)
+            ret = self.audio_open(&ch_layout, sample_rate, &self.audio_tgt)
+            av_channel_layout_uninit(&ch_layout)
             if ret < 0:
                 avcodec_free_context(&avctx)
                 av_dict_free(&opts)
@@ -1886,6 +1877,8 @@ cdef class VideoState(object):
 
             self.auddec.decoder_destroy()
             swr_free(&self.swr_ctx)
+            av_channel_layout_uninit(&self.audio_src.ch_layout)
+            av_channel_layout_uninit(&self.audio_filter_src.ch_layout)
             av_freep(&self.audio_buf1)
             self.audio_buf1_size = 0
             self.audio_buf = NULL
@@ -2341,7 +2334,7 @@ cdef class VideoState(object):
             return -1
 
         if codec_type == AVMEDIA_TYPE_AUDIO:
-            if st.codecpar.sample_rate == 0 or st.codecpar.channels == 0:
+            if st.codecpar.sample_rate == 0 or st.codecpar.ch_layout.nb_channels == 0:
                 av_log(NULL, AV_LOG_ERROR, b'Invalid audio stream #%d\n', requested_stream)
                 return -1
 
@@ -2408,7 +2401,7 @@ cdef class VideoState(object):
             if st.codecpar.codec_type == codec_type:
                 # check that parameters are OK
                 if codec_type == AVMEDIA_TYPE_AUDIO:
-                    if st.codecpar.sample_rate != 0 and st.codecpar.channels != 0:
+                    if st.codecpar.sample_rate != 0 and st.codecpar.ch_layout.nb_channels != 0:
                         break
                 elif codec_type == AVMEDIA_TYPE_VIDEO or codec_type == AVMEDIA_TYPE_SUBTITLE:
                     break
