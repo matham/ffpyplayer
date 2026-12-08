@@ -14,7 +14,7 @@ cdef class FFPacketQueue(object):
         self.nb_packets = self.size = self.serial = 0
         self.duration = 0
 
-        self.pkt_list = av_fifo_alloc(sizeof(MyAVPacketList))
+        self.pkt_list = av_fifo_alloc2(1, sizeof(MyAVPacketList), AV_FIFO_FLAG_AUTO_GROW)
         if self.pkt_list == NULL:
             raise MemoryError
 
@@ -26,7 +26,7 @@ cdef class FFPacketQueue(object):
             return
         with nogil:
             self.packet_queue_flush()
-            av_fifo_freep(&self.pkt_list)
+            av_fifo_freep2(&self.pkt_list)
 
     cdef int packet_queue_put_private(FFPacketQueue self, AVPacket *pkt) except 1 nogil:
         cdef MyAVPacketList pkt1
@@ -35,15 +35,10 @@ cdef class FFPacketQueue(object):
         if self.abort_request:
             return -1
 
-        if av_fifo_space(self.pkt_list) < sizeof(pkt1):
-            ret = av_fifo_grow(self.pkt_list, sizeof(pkt1))
-            if ret < 0:
-                return ret
-
         pkt1.pkt = pkt
         pkt1.serial = self.serial
 
-        ret = av_fifo_generic_write(self.pkt_list, &pkt1, sizeof(pkt1), NULL)
+        ret = av_fifo_write(self.pkt_list, &pkt1, 1)
         if ret < 0:
             return ret
         self.nb_packets += 1
@@ -80,10 +75,7 @@ cdef class FFPacketQueue(object):
         cdef int ret = 0
 
         self.cond.lock()
-        while av_fifo_size(self.pkt_list) >= sizeof(pkt1):
-            ret = av_fifo_generic_read(self.pkt_list, &pkt1, sizeof(pkt1), NULL)
-            if ret < 0:
-                break
+        while av_fifo_read(self.pkt_list, &pkt1, 1) >= 0:
             av_packet_free(&pkt1.pkt)
 
         self.nb_packets = 0
@@ -119,10 +111,7 @@ cdef class FFPacketQueue(object):
                 ret = -1
                 break
 
-            if av_fifo_size(self.pkt_list) >= sizeof(pkt1):
-                ret = av_fifo_generic_read(self.pkt_list, &pkt1, sizeof(pkt1), NULL)
-                if ret < 0:
-                    break
+            if av_fifo_read(self.pkt_list, &pkt1, 1) >= 0:
                 self.nb_packets -= 1
                 self.size -= pkt1.pkt.size + sizeof(pkt1)
                 self.duration -= pkt1.pkt.duration

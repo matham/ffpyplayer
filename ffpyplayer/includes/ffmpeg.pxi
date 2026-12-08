@@ -56,15 +56,28 @@ cdef:
         int64_t avio_tell(AVIOContext *)
 
     extern from "libavutil/fifo.h" nogil:
-        struct AVFifoBuffer:
-            uint8_t *buffer
-        int av_fifo_space(const AVFifoBuffer *)
-        int av_fifo_grow(AVFifoBuffer *, unsigned int)
-        int av_fifo_generic_write(AVFifoBuffer *, void *, int, int (*)(void*, void*, int))
-        AVFifoBuffer *av_fifo_alloc(unsigned int)
-        int av_fifo_size(const AVFifoBuffer *)
-        int av_fifo_generic_read(AVFifoBuffer *, void *, int, void (*)(void*, void*, int))
-        void av_fifo_freep(AVFifoBuffer **)
+        struct AVFifo:
+            pass
+        int AV_FIFO_FLAG_AUTO_GROW
+        AVFifo *av_fifo_alloc2(size_t, size_t, unsigned int)
+        int av_fifo_write(AVFifo *, const void *, size_t)
+        int av_fifo_read(AVFifo *, void *, size_t)
+        void av_fifo_freep2(AVFifo **)
+
+    extern from "libavutil/channel_layout.h" nogil:
+        enum AVChannelOrder:
+            AV_CHANNEL_ORDER_UNSPEC
+            AV_CHANNEL_ORDER_NATIVE
+            AV_CHANNEL_ORDER_CUSTOM
+            AV_CHANNEL_ORDER_AMBISONIC
+        struct AVChannelLayout:
+            AVChannelOrder order
+            int nb_channels
+        void av_channel_layout_default(AVChannelLayout *, int)
+        void av_channel_layout_uninit(AVChannelLayout *)
+        int av_channel_layout_copy(AVChannelLayout *, const AVChannelLayout *)
+        int av_channel_layout_describe(const AVChannelLayout *, char *, size_t)
+        int av_channel_layout_compare(const AVChannelLayout *, const AVChannelLayout *)
 
     extern from "libavutil/eval.h" nogil:
         double av_strtod(const char *, char **)
@@ -136,9 +149,6 @@ cdef:
         void *av_malloc(size_t)
         void *av_realloc_array(void *, size_t, size_t)
         char *av_strdup(const char *)
-        int av_get_channel_layout_nb_channels(uint64_t)
-        void av_get_channel_layout_string(char *, int, int, uint64_t)
-        int64_t av_get_default_channel_layout(int)
         int av_clip(int a, int amin, int amax)
         int64_t AV_CH_LAYOUT_STEREO_DOWNMIX
 
@@ -232,7 +242,6 @@ cdef:
             int64_t end
             AVDictionary *metadata
         struct AVInputFormat:
-            int (*read_seek)(AVFormatContext *, int, int64_t, int)
             int (*get_device_list)(AVFormatContext *, AVDeviceInfoList *)
             int (*create_device_capabilities)(AVFormatContext *, AVDeviceCapabilitiesQuery *)
             int flags
@@ -390,8 +399,8 @@ cdef:
         struct SwrContext:
             pass
         void swr_free(SwrContext **)
-        SwrContext *swr_alloc_set_opts(SwrContext *, int64_t, AVSampleFormat,
-                                       int, int64_t, AVSampleFormat, int, int, void *)
+        int swr_alloc_set_opts2(SwrContext **, const AVChannelLayout *, AVSampleFormat,
+                                int, const AVChannelLayout *, AVSampleFormat, int, int, void *)
         int swr_init(SwrContext *)
         int swr_set_compensation(SwrContext *, int, int)
         int swr_convert(SwrContext *, uint8_t **, int, const uint8_t ** , int)
@@ -414,8 +423,6 @@ cdef:
         struct AVCodecContext:
             int width
             int height
-            int64_t pts_correction_num_faulty_pts  # Number of incorrect PTS values so far
-            int64_t pts_correction_num_faulty_dts  # Number of incorrect DTS values so far
             AVRational sample_aspect_ratio
             AVRational time_base
             const AVCodec *codec
@@ -427,8 +434,7 @@ cdef:
             int flags
             int flags2
             int sample_rate
-            int channels
-            uint64_t channel_layout
+            AVChannelLayout ch_layout
             AVSampleFormat sample_fmt
             AVPixelFormat pix_fmt
             AVFrame *coded_frame
@@ -438,7 +444,7 @@ cdef:
             AVMediaType codec_type
             AVRational sample_aspect_ratio
             int sample_rate
-            int channels
+            AVChannelLayout ch_layout
         struct AVSubtitle:
             uint16_t format
             uint32_t start_display_time # relative to packet pts, in ms
@@ -459,12 +465,11 @@ cdef:
             int64_t pkt_dts
             int sample_rate
             int nb_samples
-            uint64_t channel_layout
+            AVChannelLayout ch_layout
             uint8_t **extended_data
             int64_t best_effort_timestamp
             uint8_t **data
             int *linesize
-            int channels
             int64_t pkt_pos
             AVBufferRef **buf
         struct AVPicture:
@@ -547,8 +552,7 @@ cdef:
         struct AVFilterLink:
             AVRational time_base
             int sample_rate
-            int channels
-            uint64_t channel_layout
+            AVChannelLayout ch_layout
             AVRational frame_rate
         struct AVFilterGraph:
             char *scale_sws_opts
@@ -562,7 +566,6 @@ cdef:
             AVFilterInOut *next
         struct AVFilter:
             pass
-        int avfilter_link_get_channels(AVFilterLink *)
         AVFilterInOut *avfilter_inout_alloc()
         void avfilter_inout_free(AVFilterInOut **)
         int avfilter_graph_parse_ptr(AVFilterGraph *, const char *,
@@ -584,7 +587,7 @@ cdef:
         AVRational av_buffersink_get_frame_rate(const AVFilterContext *)
         int av_buffersink_get_sample_rate(const AVFilterContext *)
         int av_buffersink_get_channels(const AVFilterContext *)
-        uint64_t av_buffersink_get_channel_layout(const AVFilterContext *)
+        int av_buffersink_get_ch_layout(const AVFilterContext *, AVChannelLayout *)
 
     extern from "libavfilter/buffersrc.h" nogil:
         int av_buffersrc_add_frame(AVFilterContext *, AVFrame *)
