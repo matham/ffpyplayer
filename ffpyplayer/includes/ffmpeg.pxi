@@ -56,15 +56,13 @@ cdef:
         int64_t avio_tell(AVIOContext *)
 
     extern from "libavutil/fifo.h" nogil:
-        struct AVFifoBuffer:
-            uint8_t *buffer
-        int av_fifo_space(const AVFifoBuffer *)
-        int av_fifo_grow(AVFifoBuffer *, unsigned int)
-        int av_fifo_generic_write(AVFifoBuffer *, void *, int, int (*)(void*, void*, int))
-        AVFifoBuffer *av_fifo_alloc(unsigned int)
-        int av_fifo_size(const AVFifoBuffer *)
-        int av_fifo_generic_read(AVFifoBuffer *, void *, int, void (*)(void*, void*, int))
-        void av_fifo_freep(AVFifoBuffer **)
+        struct AVFifo:
+            pass
+        int AV_FIFO_FLAG_AUTO_GROW
+        AVFifo *av_fifo_alloc2(size_t, size_t, unsigned int)
+        int av_fifo_write(AVFifo *, const void *, size_t)
+        int av_fifo_read(AVFifo *, void *, size_t)
+        void av_fifo_freep2(AVFifo **)
 
     extern from "libavutil/eval.h" nogil:
         double av_strtod(const char *, char **)

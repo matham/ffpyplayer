@@ -11,7 +11,7 @@ cdef struct MyAVPacketList:
 cdef class FFPacketQueue(object):
     cdef:
         MTGenerator mt_gen
-        AVFifoBuffer *pkt_list
+        AVFifo *pkt_list
         int nb_packets
         int size
         int64_t duration
